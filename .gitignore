@@ -1,0 +1,9 @@
+# Secrets & local logs
+.env
+app.log
+
+# Virtual environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

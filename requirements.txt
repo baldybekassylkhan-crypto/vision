@@ -1,0 +1,8 @@
+google-genai>=1.0.0
+openai>=1.50.0
+mss>=9.0.1
+pyautogui>=0.9.54
+pynput>=1.7.7
+pystray>=0.19.5
+pillow>=10.0.0
+python-dotenv>=1.0.1
