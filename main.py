@@ -243,166 +243,413 @@ def save_env_config(
     os.environ["API_KEY"] = clean_key
 
 
+def _enable_win11_rounded_window(hwnd: int) -> None:
+    """Apply Windows 11 native rounded corners and subtle border to a window."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        # DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
+        pref = ctypes.c_int(2)
+        dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        # DWMWA_BORDER_COLOR = 34, COLORREF = 0x002E2C2C (BGR for #2C2C2E)
+        border = ctypes.c_int(0x002E2C2C)
+        dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(border), ctypes.sizeof(border))
+    except Exception:
+        pass
+
+
+def _make_pill_photo(
+    width: int,
+    height: int,
+    radius: int,
+    fill: tuple[int, int, int, int],
+    bg: tuple[int, int, int, int],
+    border: tuple[int, int, int, int] | None = None,
+    border_px: int = 1,
+) -> Any:
+    """Render an anti-aliased rounded rectangle as an ImageTk.PhotoImage."""
+    from PIL import ImageTk
+
+    scale = 2
+    img = Image.new("RGBA", (width * scale, height * scale), bg)
+    draw = ImageDraw.Draw(img)
+    pad = border_px * scale if border else 0
+    draw.rounded_rectangle(
+        (0, 0, width * scale - 1, height * scale - 1),
+        radius=radius * scale,
+        fill=fill,
+        outline=border if border else None,
+        width=pad,
+    )
+    resized = img.resize((width, height), Image.Resampling.LANCZOS)
+    return ImageTk.PhotoImage(resized)
+
+
 def prompt_first_run_setup(current_provider: str = "gemini") -> bool:
-    """Show a minimal setup dialog when API_KEY is missing. Returns True if saved."""
+    """Show an iOS-inspired dark setup sheet when API_KEY is missing."""
     if tk is None:
         return False
 
+    from PIL import ImageTk
+
     saved = False
     root = tk.Tk()
-    root.title("Vision — Setup")
-    root.resizable(False, False)
-    root.configure(bg="#0f0f11")
+    root.withdraw()
+    root.overrideredirect(True)
     root.attributes("-topmost", True)
-    if ICON_FILE.exists():
+
+    bg_hex = "#111113"
+    chroma_hex = "#010203"
+    bg_rgba = (17, 17, 19, 255)
+    card_rgba = (28, 28, 30, 255)
+    active_seg_rgba = (52, 52, 56, 255)
+    border_rgba = (48, 48, 52, 255)
+    focus_border_rgba = (10, 132, 255, 255)
+
+    root.configure(bg=chroma_hex, highlightthickness=0)
+    if sys.platform == "win32":
         try:
-            root.iconbitmap(str(ICON_FILE))
+            root.wm_attributes("-transparentcolor", chroma_hex)
+        except Exception:
+            root.configure(bg=bg_hex)
+            chroma_hex = bg_hex
+
+    dpi_scale = max(1.0, min(2.0, float(root.winfo_fpixels("1i")) / 96.0))
+    px = lambda val: round(val * dpi_scale)
+
+    win_w = px(390)
+    win_h = px(442)
+    pad_x = px(28)
+    inner_w = win_w - pad_x * 2
+
+    canvas = tk.Canvas(
+        root,
+        width=win_w,
+        height=win_h,
+        bg=chroma_hex,
+        highlightthickness=0,
+        bd=0,
+    )
+    canvas.pack(fill="both", expand=True)
+
+    # Keep PhotoImage references alive for the window lifetime.
+    refs: list[Any] = []
+
+    # Crisp rounded iOS sheet backdrop with 1px border (no square edges)
+    from PIL import ImageTk as _ImageTk
+
+    sheet_img = Image.new("RGBA", (win_w, win_h), (1, 2, 3, 255) if chroma_hex == "#010203" else bg_rgba)
+    ImageDraw.Draw(sheet_img).rounded_rectangle(
+        (0, 0, win_w - 1, win_h - 1),
+        radius=px(24),
+        fill=bg_rgba,
+        outline=(44, 44, 48, 255),
+        width=1,
+    )
+    sheet_photo = _ImageTk.PhotoImage(sheet_img)
+    refs.append(sheet_photo)
+    canvas.create_image(0, 0, image=sheet_photo, anchor="nw")
+
+    # Subtle top drag grabber pill (iOS sheet handle)
+    grabber = _make_pill_photo(px(38), px(5), px(3), (72, 72, 76, 255), bg_rgba)
+    refs.append(grabber)
+    canvas.create_image(win_w // 2, px(14), image=grabber, anchor="center")
+
+    # Circular close button at top-right
+    close_size = px(28)
+    close_idle = _make_pill_photo(close_size, close_size, close_size // 2, (36, 36, 38, 255), bg_rgba)
+    close_hover = _make_pill_photo(close_size, close_size, close_size // 2, (58, 58, 62, 255), bg_rgba)
+    refs.extend([close_idle, close_hover])
+    close_bg_id = canvas.create_image(win_w - px(26), px(26), image=close_idle, anchor="center")
+    close_txt_id = canvas.create_text(
+        win_w - px(26),
+        px(25),
+        text="✕",
+        fill="#a1a1aa",
+        font=("Segoe UI", 10, "bold"),
+    )
+
+    def on_cancel(_event: Any = None) -> None:
+        root.destroy()
+
+    for tag in (close_bg_id, close_txt_id):
+        canvas.tag_bind(tag, "<Button-1>", on_cancel)
+        canvas.tag_bind(tag, "<Enter>", lambda _e: canvas.itemconfigure(close_bg_id, image=close_hover))
+        canvas.tag_bind(tag, "<Leave>", lambda _e: canvas.itemconfigure(close_bg_id, image=close_idle))
+
+    # App logo centered at top
+    logo_path = APP_DIR / "logo.png"
+    if logo_path.exists():
+        try:
+            logo_sz = px(58)
+            logo_img = Image.open(logo_path).convert("RGBA").resize(
+                (logo_sz, logo_sz), Image.Resampling.LANCZOS
+            )
+            logo_photo = ImageTk.PhotoImage(logo_img)
+            refs.append(logo_photo)
+            canvas.create_image(win_w // 2, px(64), image=logo_photo, anchor="center")
         except Exception:
             pass
 
-    frame = tk.Frame(root, bg="#0f0f11", padx=22, pady=18)
-    frame.pack()
-
-    tk.Label(
-        frame,
-        text="Vision Setup",
-        fg="#ffffff",
-        bg="#0f0f11",
-        font=("Segoe UI", 14, "bold"),
-    ).grid(row=0, column=0, columnspan=2, sticky="w")
-
-    tk.Label(
-        frame,
-        text="Enter your own AI API key to enable screen analysis (saved locally in .env).",
-        fg="#a1a1aa",
-        bg="#0f0f11",
-        font=("Segoe UI", 9),
-    ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 14))
-
-    tk.Label(
-        frame,
-        text="Provider:",
-        fg="#e4e4e7",
-        bg="#0f0f11",
-        font=("Segoe UI", 10),
-    ).grid(row=2, column=0, sticky="w", pady=(0, 8))
-
-    provider_var = tk.StringVar(
-        value=current_provider if current_provider in {"gemini", "openai"} else "gemini"
+    # Title & subtitle
+    canvas.create_text(
+        win_w // 2,
+        px(114),
+        text="Welcome to Vision",
+        fill="#ffffff",
+        font=("Segoe UI", 17, "bold"),
     )
-    provider_frame = tk.Frame(frame, bg="#0f0f11")
-    provider_frame.grid(row=2, column=1, sticky="w", pady=(0, 8))
-    for value, label in (("gemini", "Gemini (Free tier available)"), ("openai", "OpenAI")):
-        tk.Radiobutton(
-            provider_frame,
-            text=label,
-            variable=provider_var,
-            value=value,
-            fg="#e4e4e7",
-            bg="#0f0f11",
-            selectcolor="#27272a",
-            activebackground="#0f0f11",
-            activeforeground="#ffffff",
-            font=("Segoe UI", 9),
-        ).pack(side="left", padx=(0, 12))
+    canvas.create_text(
+        win_w // 2,
+        px(140),
+        text="Add your API key to enable smart screen guidance",
+        fill="#8e8e93",
+        font=("Segoe UI", 9),
+    )
 
-    tk.Label(
-        frame,
-        text="API Key:",
-        fg="#e4e4e7",
-        bg="#0f0f11",
-        font=("Segoe UI", 10),
-    ).grid(row=3, column=0, sticky="w")
+    # iOS Segmented Control for Provider
+    seg_w = inner_w
+    seg_h = px(40)
+    seg_y = px(170)
+    seg_bg_photo = _make_pill_photo(seg_w, seg_h, px(12), card_rgba, bg_rgba, border_rgba, 1)
+    seg_pill_w = (seg_w - px(8)) // 2
+    seg_pill_h = seg_h - px(8)
+    seg_active_photo = _make_pill_photo(
+        seg_pill_w,
+        seg_pill_h,
+        px(9),
+        active_seg_rgba,
+        card_rgba,
+        (72, 72, 76, 255),
+        1,
+    )
+    refs.extend([seg_bg_photo, seg_active_photo])
+
+    canvas.create_image(pad_x, seg_y, image=seg_bg_photo, anchor="nw")
+    selected_provider = current_provider if current_provider in {"gemini", "openai"} else "gemini"
+
+    pill_left_x = pad_x + px(4)
+    pill_right_x = pad_x + px(4) + seg_pill_w
+    pill_y = seg_y + px(4)
+
+    seg_pill_id = canvas.create_image(
+        pill_left_x if selected_provider == "gemini" else pill_right_x,
+        pill_y,
+        image=seg_active_photo,
+        anchor="nw",
+    )
+    gem_txt_id = canvas.create_text(
+        pill_left_x + seg_pill_w // 2,
+        seg_y + seg_h // 2,
+        text="Gemini",
+        fill="#ffffff" if selected_provider == "gemini" else "#8e8e93",
+        font=("Segoe UI", 10, "bold" if selected_provider == "gemini" else "normal"),
+    )
+    oai_txt_id = canvas.create_text(
+        pill_right_x + seg_pill_w // 2,
+        seg_y + seg_h // 2,
+        text="OpenAI",
+        fill="#ffffff" if selected_provider == "openai" else "#8e8e93",
+        font=("Segoe UI", 10, "bold" if selected_provider == "openai" else "normal"),
+    )
+
+    # Rounded Input Field
+    inp_y = px(228)
+    inp_h = px(46)
+    inp_idle = _make_pill_photo(inner_w, inp_h, px(13), card_rgba, bg_rgba, border_rgba, 1)
+    inp_focus = _make_pill_photo(inner_w, inp_h, px(13), card_rgba, bg_rgba, focus_border_rgba, 1)
+    refs.extend([inp_idle, inp_focus])
+    inp_bg_id = canvas.create_image(pad_x, inp_y, image=inp_idle, anchor="nw")
 
     key_var = tk.StringVar()
+    is_masked = [True]
+    placeholder = "Paste your API key..."
+    showing_placeholder = [True]
+
     entry = tk.Entry(
-        frame,
+        root,
         textvariable=key_var,
-        width=44,
-        show="*",
-        bg="#18181b",
-        fg="#ffffff",
-        insertbackground="#ffffff",
+        bg="#1c1c1e",
+        fg="#636366",
+        insertbackground="#0a84ff",
         relief="flat",
+        bd=0,
         font=("Segoe UI", 10),
+        show="",
     )
-    entry.grid(row=3, column=1, sticky="ew", ipady=5, padx=(8, 0))
-    entry.focus_set()
+    entry.insert(0, placeholder)
+    entry_w = inner_w - px(68)
+    entry.place(x=pad_x + px(14), y=inp_y + px(12), width=entry_w, height=px(22))
 
-    error_var = tk.StringVar()
-    tk.Label(
-        frame,
-        textvariable=error_var,
-        fg="#f87171",
-        bg="#0f0f11",
+    toggle_id = canvas.create_text(
+        pad_x + inner_w - px(16),
+        inp_y + inp_h // 2,
+        text="Show",
+        fill="#8e8e93",
+        font=("Segoe UI", 9, "bold"),
+        anchor="e",
+    )
+
+    def get_real_key() -> str:
+        return "" if showing_placeholder[0] else key_var.get().strip()
+
+    def on_entry_focus_in(_event: Any = None) -> None:
+        canvas.itemconfigure(inp_bg_id, image=inp_focus)
+        if showing_placeholder[0]:
+            showing_placeholder[0] = False
+            entry.delete(0, "end")
+            entry.configure(fg="#ffffff", show="*" if is_masked[0] else "")
+
+    def on_entry_focus_out(_event: Any = None) -> None:
+        canvas.itemconfigure(inp_bg_id, image=inp_idle)
+        if not entry.get():
+            showing_placeholder[0] = True
+            entry.configure(fg="#636366", show="")
+            entry.insert(0, placeholder)
+
+    entry.bind("<FocusIn>", on_entry_focus_in)
+    entry.bind("<FocusOut>", on_entry_focus_out)
+
+    def toggle_mask(_event: Any = None) -> None:
+        is_masked[0] = not is_masked[0]
+        if not showing_placeholder[0]:
+            entry.configure(show="*" if is_masked[0] else "")
+        canvas.itemconfigure(toggle_id, text="Show" if is_masked[0] else "Hide")
+
+    canvas.tag_bind(toggle_id, "<Button-1>", toggle_mask)
+    canvas.tag_bind(toggle_id, "<Enter>", lambda _e: canvas.itemconfigure(toggle_id, fill="#ffffff"))
+    canvas.tag_bind(toggle_id, "<Leave>", lambda _e: canvas.itemconfigure(toggle_id, fill="#8e8e93"))
+
+    # Helper link & error line
+    link_y = px(294)
+    link_id = canvas.create_text(
+        pad_x + px(2),
+        link_y,
+        text="Get a free Gemini key ↗",
+        fill="#0a84ff",
         font=("Segoe UI", 9),
-    ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
-
-    btn_row = tk.Frame(frame, bg="#0f0f11")
-    btn_row.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(14, 0))
-
-    tk.Button(
-        btn_row,
-        text="Get Free Gemini Key",
-        command=lambda: webbrowser.open("https://aistudio.google.com/apikey"),
-        bg="#27272a",
-        fg="#e4e4e7",
-        activebackground="#3f3f46",
-        activeforeground="#ffffff",
-        relief="flat",
-        padx=10,
-        pady=6,
+        anchor="w",
+    )
+    error_id = canvas.create_text(
+        win_w // 2,
+        px(320),
+        text="",
+        fill="#ff453a",
         font=("Segoe UI", 9),
-        cursor="hand2",
-    ).pack(side="left")
+    )
 
-    def on_save(event: Any = None) -> None:
+    def open_key_page(_event: Any = None) -> None:
+        url = (
+            "https://aistudio.google.com/apikey"
+            if selected_provider == "gemini"
+            else "https://platform.openai.com/api-keys"
+        )
+        webbrowser.open(url)
+
+    canvas.tag_bind(link_id, "<Button-1>", open_key_page)
+    canvas.tag_bind(link_id, "<Enter>", lambda _e: canvas.itemconfigure(link_id, font=("Segoe UI", 9, "underline")))
+    canvas.tag_bind(link_id, "<Leave>", lambda _e: canvas.itemconfigure(link_id, font=("Segoe UI", 9)))
+
+    def select_provider(target: str) -> None:
+        nonlocal selected_provider
+        selected_provider = target
+        canvas.coords(
+            seg_pill_id,
+            pill_left_x if target == "gemini" else pill_right_x,
+            pill_y,
+        )
+        canvas.itemconfigure(
+            gem_txt_id,
+            fill="#ffffff" if target == "gemini" else "#8e8e93",
+            font=("Segoe UI", 10, "bold" if target == "gemini" else "normal"),
+        )
+        canvas.itemconfigure(
+            oai_txt_id,
+            fill="#ffffff" if target == "openai" else "#8e8e93",
+            font=("Segoe UI", 10, "bold" if target == "openai" else "normal"),
+        )
+        canvas.itemconfigure(
+            link_id,
+            text="Get a free Gemini key ↗" if target == "gemini" else "Get an OpenAI key ↗",
+        )
+
+    for item in (gem_txt_id,):
+        canvas.tag_bind(item, "<Button-1>", lambda _e: select_provider("gemini"))
+    for item in (oai_txt_id,):
+        canvas.tag_bind(item, "<Button-1>", lambda _e: select_provider("openai"))
+    canvas.tag_bind(
+        seg_pill_id,
+        "<Button-1>",
+        lambda e: select_provider("gemini" if e.x < pad_x + seg_w // 2 else "openai"),
+    )
+
+    # Full-width white iOS pill Continue button
+    btn_y = px(344)
+    btn_h = px(46)
+    btn_idle = _make_pill_photo(inner_w, btn_h, px(14), (255, 255, 255, 255), bg_rgba)
+    btn_hover = _make_pill_photo(inner_w, btn_h, px(14), (229, 229, 234, 255), bg_rgba)
+    refs.extend([btn_idle, btn_hover])
+
+    btn_bg_id = canvas.create_image(pad_x, btn_y, image=btn_idle, anchor="nw")
+    btn_txt_id = canvas.create_text(
+        win_w // 2,
+        btn_y + btn_h // 2,
+        text="Save & Start",
+        fill="#000000",
+        font=("Segoe UI", 11, "bold"),
+    )
+
+    def on_save(_event: Any = None) -> None:
         nonlocal saved
-        raw_key = key_var.get().strip()
+        raw_key = get_real_key()
         if not raw_key or raw_key == "your_api_key_here":
-            error_var.set("Please paste a valid API key.")
+            canvas.itemconfigure(error_id, text="Please paste a valid API key.")
             return
-        save_env_config(provider_var.get(), raw_key)
+        save_env_config(selected_provider, raw_key)
         saved = True
         root.destroy()
 
-    def on_cancel() -> None:
-        root.destroy()
+    for tag in (btn_bg_id, btn_txt_id):
+        canvas.tag_bind(tag, "<Button-1>", on_save)
+        canvas.tag_bind(tag, "<Enter>", lambda _e: canvas.itemconfigure(btn_bg_id, image=btn_hover))
+        canvas.tag_bind(tag, "<Leave>", lambda _e: canvas.itemconfigure(btn_bg_id, image=btn_idle))
 
-    tk.Button(
-        btn_row,
-        text="Cancel",
-        command=on_cancel,
-        bg="#18181b",
-        fg="#a1a1aa",
-        activebackground="#27272a",
-        activeforeground="#ffffff",
-        relief="flat",
-        padx=12,
-        pady=6,
-        font=("Segoe UI", 9),
-    ).pack(side="right", padx=(8, 0))
+    # Subtle bottom footer
+    canvas.create_text(
+        win_w // 2,
+        px(412),
+        text="Stored locally in .env  •  Ctrl+Shift to scan",
+        fill="#636366",
+        font=("Segoe UI", 8),
+    )
 
-    tk.Button(
-        btn_row,
-        text="Save & Start",
-        command=on_save,
-        bg="#ffffff",
-        fg="#09090b",
-        activebackground="#e4e4e7",
-        activeforeground="#09090b",
-        relief="flat",
-        padx=14,
-        pady=6,
-        font=("Segoe UI", 9, "bold"),
-        cursor="hand2",
-    ).pack(side="right")
+    # Allow dragging the borderless window smoothly
+    drag_state = {"x": 0, "y": 0, "active": False}
+
+    def start_drag(event: Any) -> None:
+        if event.y < px(165):
+            drag_state["x"] = event.x_root - root.winfo_x()
+            drag_state["y"] = event.y_root - root.winfo_y()
+            drag_state["active"] = True
+        else:
+            drag_state["active"] = False
+
+    def do_drag(event: Any) -> None:
+        if drag_state["active"]:
+            root.geometry(f"+{event.x_root - drag_state['x']}+{event.y_root - drag_state['y']}")
+
+    canvas.bind("<ButtonPress-1>", start_drag, add="+")
+    canvas.bind("<B1-Motion>", do_drag, add="+")
 
     root.bind("<Return>", on_save)
+    root.bind("<Escape>", on_cancel)
     root.update_idletasks()
-    w, h = root.winfo_reqwidth(), root.winfo_reqheight()
     sx, sy = root.winfo_screenwidth(), root.winfo_screenheight()
-    root.geometry(f"+{(sx - w) // 2}+{(sy - h) // 2}")
+    root.geometry(f"{win_w}x{win_h}+{(sx - win_w) // 2}+{(sy - win_h) // 2}")
+    _enable_win11_rounded_window(root.winfo_id())
+    root.deiconify()
+    root.focus_force()
     root.mainloop()
     return saved
 
