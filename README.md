@@ -16,46 +16,25 @@ A lightweight Windows desktop utility in Python that listens for a global hotkey
 - **Duplicate-trigger protection**: Ignores repeated `Ctrl+Shift` presses while a scan is already running.
 - **Silent background mode**: Runs without a Taskbar button or top-right popup by default, with logs written to `app.log` and a system tray icon.
 
-## Setup (Windows)
+## Quick Start on Any Windows PC
 
-1. **Create and activate a virtual environment** (recommended):
+> **Prerequisites**: Python 3.10+ installed with **"Add Python to PATH"** checked.
+>
+> **Why doesn't this repo include a pre-filled API key?** Public GitHub repositories must never contain private API keys (Google automatically revokes leaked keys). On first launch, Vision opens a quick setup box where you paste your own free Gemini key once, saved locally in `.env`.
 
+1. **Download or clone this repo**:
    ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
+   git clone https://github.com/baldybekassylkhan-crypto/vision.git
+   cd vision
    ```
-
-2. **Install dependencies**:
-
-   ```powershell
-   pip install -r requirements.txt
-   ```
-
-3. **Configure your API key**:
-
-   Copy `.env.example` to `.env` and add your API key:
-
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-
-   Edit `.env`:
-
-   ```ini
-   PROVIDER=gemini
-   API_KEY=your_real_api_key_here
-   ```
-
-   - For **Gemini** (`PROVIDER=gemini`, default model `gemini-3.5-flash-lite`), get a key from Google AI Studio.
-   - For **OpenAI** (`PROVIDER=openai`, default model `gpt-4o`), set `PROVIDER=openai` and provide your OpenAI key in `API_KEY`.
+2. **Double-click `run.bat`**:
+   - Automatically creates `.venv`, installs dependencies from `requirements.txt`, and opens the **Vision Setup** dialog on first run.
+   - Click **Get Free Gemini Key** (from Google AI Studio), paste your key, and click **Save & Start**.
+3. *(Optional)* **Double-click `create_shortcut.bat`** to pin **Vision** with its icon directly to your Desktop.
 
 ## Usage
 
-Run the app from the `answer-pointer` folder:
-
-```powershell
-python main.py
-```
+Once running in the background (system tray icon in the bottom-right notification area):
 
 - Open a practice quiz, trivia game, or sample multiple-choice question on your screen.
 - Press and release **`Ctrl+Shift`** to scan the monitor where your cursor currently is.

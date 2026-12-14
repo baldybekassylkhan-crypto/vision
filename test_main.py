@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import os
+from pathlib import Path
 import random
 import sys
+import tempfile
 import threading
 import types
 import unittest
@@ -265,6 +268,21 @@ class VisionPipelineTests(unittest.TestCase):
         self.assertEqual(calls, ["gemini-3.5-flash", "gemini-3.5-flash-lite"])
         self.assertEqual(res.answer_text, "A")
         self.assertEqual(res.reasoning, "R")
+
+    def test_save_env_config_creates_and_updates_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            example = tmp_dir / ".env.example"
+            example.write_text("PROVIDER=gemini\nAPI_KEY=your_api_key_here\nSHOW_TOAST=false\n", encoding="utf-8")
+            env_file = tmp_dir / ".env"
+
+            with patch.dict("os.environ", {}, clear=True):
+                main.save_env_config("openai", "sk-test-123", env_path=env_file, example_path=example)
+                content = env_file.read_text(encoding="utf-8")
+                self.assertIn("PROVIDER=openai", content)
+                self.assertIn("API_KEY=sk-test-123", content)
+                self.assertIn("SHOW_TOAST=false", content)
+                self.assertEqual(os.environ.get("API_KEY"), "sk-test-123")
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 from typing import Any, Callable, Mapping, Protocol, Sequence
+import webbrowser
 
 
 def enable_dpi_awareness() -> None:
@@ -194,6 +195,216 @@ class AppConfig:
     def has_valid_key(self) -> bool:
         """Return True if an API key appears to be configured."""
         return bool(self.api_key) and self.api_key != "your_api_key_here"
+
+
+def save_env_config(
+    provider: str,
+    api_key: str,
+    env_path: Path = ENV_FILE,
+    example_path: Path | None = None,
+) -> None:
+    """Persist PROVIDER and API_KEY to `.env` and update current environment."""
+    clean_provider = provider.strip().lower()
+    if clean_provider not in {"gemini", "openai"}:
+        clean_provider = "gemini"
+    clean_key = api_key.strip()
+
+    if example_path is None:
+        example_path = env_path.parent / ".env.example"
+
+    if env_path.exists():
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    elif example_path.exists():
+        lines = example_path.read_text(encoding="utf-8").splitlines()
+    else:
+        lines = ["PROVIDER=gemini", "API_KEY="]
+
+    updated: list[str] = []
+    seen_provider = False
+    seen_key = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("PROVIDER="):
+            updated.append(f"PROVIDER={clean_provider}")
+            seen_provider = True
+        elif stripped.startswith("API_KEY="):
+            updated.append(f"API_KEY={clean_key}")
+            seen_key = True
+        else:
+            updated.append(line)
+
+    if not seen_provider:
+        updated.insert(0, f"PROVIDER={clean_provider}")
+    if not seen_key:
+        updated.append(f"API_KEY={clean_key}")
+
+    env_path.write_text("\n".join(updated) + "\n", encoding="utf-8")
+    os.environ["PROVIDER"] = clean_provider
+    os.environ["API_KEY"] = clean_key
+
+
+def prompt_first_run_setup(current_provider: str = "gemini") -> bool:
+    """Show a minimal setup dialog when API_KEY is missing. Returns True if saved."""
+    if tk is None:
+        return False
+
+    saved = False
+    root = tk.Tk()
+    root.title("Vision — Setup")
+    root.resizable(False, False)
+    root.configure(bg="#0f0f11")
+    root.attributes("-topmost", True)
+    if ICON_FILE.exists():
+        try:
+            root.iconbitmap(str(ICON_FILE))
+        except Exception:
+            pass
+
+    frame = tk.Frame(root, bg="#0f0f11", padx=22, pady=18)
+    frame.pack()
+
+    tk.Label(
+        frame,
+        text="Vision Setup",
+        fg="#ffffff",
+        bg="#0f0f11",
+        font=("Segoe UI", 14, "bold"),
+    ).grid(row=0, column=0, columnspan=2, sticky="w")
+
+    tk.Label(
+        frame,
+        text="Enter your own AI API key to enable screen analysis (saved locally in .env).",
+        fg="#a1a1aa",
+        bg="#0f0f11",
+        font=("Segoe UI", 9),
+    ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 14))
+
+    tk.Label(
+        frame,
+        text="Provider:",
+        fg="#e4e4e7",
+        bg="#0f0f11",
+        font=("Segoe UI", 10),
+    ).grid(row=2, column=0, sticky="w", pady=(0, 8))
+
+    provider_var = tk.StringVar(
+        value=current_provider if current_provider in {"gemini", "openai"} else "gemini"
+    )
+    provider_frame = tk.Frame(frame, bg="#0f0f11")
+    provider_frame.grid(row=2, column=1, sticky="w", pady=(0, 8))
+    for value, label in (("gemini", "Gemini (Free tier available)"), ("openai", "OpenAI")):
+        tk.Radiobutton(
+            provider_frame,
+            text=label,
+            variable=provider_var,
+            value=value,
+            fg="#e4e4e7",
+            bg="#0f0f11",
+            selectcolor="#27272a",
+            activebackground="#0f0f11",
+            activeforeground="#ffffff",
+            font=("Segoe UI", 9),
+        ).pack(side="left", padx=(0, 12))
+
+    tk.Label(
+        frame,
+        text="API Key:",
+        fg="#e4e4e7",
+        bg="#0f0f11",
+        font=("Segoe UI", 10),
+    ).grid(row=3, column=0, sticky="w")
+
+    key_var = tk.StringVar()
+    entry = tk.Entry(
+        frame,
+        textvariable=key_var,
+        width=44,
+        show="*",
+        bg="#18181b",
+        fg="#ffffff",
+        insertbackground="#ffffff",
+        relief="flat",
+        font=("Segoe UI", 10),
+    )
+    entry.grid(row=3, column=1, sticky="ew", ipady=5, padx=(8, 0))
+    entry.focus_set()
+
+    error_var = tk.StringVar()
+    tk.Label(
+        frame,
+        textvariable=error_var,
+        fg="#f87171",
+        bg="#0f0f11",
+        font=("Segoe UI", 9),
+    ).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+    btn_row = tk.Frame(frame, bg="#0f0f11")
+    btn_row.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+
+    tk.Button(
+        btn_row,
+        text="Get Free Gemini Key",
+        command=lambda: webbrowser.open("https://aistudio.google.com/apikey"),
+        bg="#27272a",
+        fg="#e4e4e7",
+        activebackground="#3f3f46",
+        activeforeground="#ffffff",
+        relief="flat",
+        padx=10,
+        pady=6,
+        font=("Segoe UI", 9),
+        cursor="hand2",
+    ).pack(side="left")
+
+    def on_save(event: Any = None) -> None:
+        nonlocal saved
+        raw_key = key_var.get().strip()
+        if not raw_key or raw_key == "your_api_key_here":
+            error_var.set("Please paste a valid API key.")
+            return
+        save_env_config(provider_var.get(), raw_key)
+        saved = True
+        root.destroy()
+
+    def on_cancel() -> None:
+        root.destroy()
+
+    tk.Button(
+        btn_row,
+        text="Cancel",
+        command=on_cancel,
+        bg="#18181b",
+        fg="#a1a1aa",
+        activebackground="#27272a",
+        activeforeground="#ffffff",
+        relief="flat",
+        padx=12,
+        pady=6,
+        font=("Segoe UI", 9),
+    ).pack(side="right", padx=(8, 0))
+
+    tk.Button(
+        btn_row,
+        text="Save & Start",
+        command=on_save,
+        bg="#ffffff",
+        fg="#09090b",
+        activebackground="#e4e4e7",
+        activeforeground="#09090b",
+        relief="flat",
+        padx=14,
+        pady=6,
+        font=("Segoe UI", 9, "bold"),
+        cursor="hand2",
+    ).pack(side="right")
+
+    root.bind("<Return>", on_save)
+    root.update_idletasks()
+    w, h = root.winfo_reqwidth(), root.winfo_reqheight()
+    sx, sy = root.winfo_screenwidth(), root.winfo_screenheight()
+    root.geometry(f"+{(sx - w) // 2}+{(sy - h) // 2}")
+    root.mainloop()
+    return saved
 
 
 @dataclass(frozen=True)
@@ -1074,6 +1285,16 @@ def main() -> int:
         return 0
 
     config = AppConfig.from_env()
+    if not config.has_valid_key():
+        if prompt_first_run_setup(config.provider):
+            config = AppConfig.from_env()
+        else:
+            log_status(
+                "WARN",
+                "API_KEY is not configured in .env. Exiting setup.",
+            )
+            return 0
+
     toast = ToastOverlay() if (config.show_toast and tk is not None) else None
     app = AnswerPointerApp(config=config, toast=toast)
 
@@ -1081,11 +1302,6 @@ def main() -> int:
         "INFO",
         f"Vision ready (provider={config.provider}, model={config.model}).",
     )
-    if not config.has_valid_key():
-        log_status(
-            "WARN",
-            "API_KEY is not configured in .env yet.",
-        )
     log_status("INFO", "Hotkeys: Ctrl+Shift = Find answer | Ctrl+Shift+Q = Quit")
 
     if config.show_tray:
