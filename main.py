@@ -59,7 +59,7 @@ except Exception:  # pragma: no cover - optional if Tk is unavailable
 
 APP_DIR = Path(__file__).resolve().parent
 LOG_FILE = APP_DIR / "app.log"
-ICON_FILE = APP_DIR / "app.ico"
+ICON_FILE = APP_DIR / "vision.ico" if (APP_DIR / "vision.ico").exists() else APP_DIR / "app.ico"
 ENV_FILE = APP_DIR / ".env"
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
